@@ -1,0 +1,77 @@
+`torch_dtype` is deprecated! Use `dtype` instead!
+
+====================== Step 2: Train new-user lambdas (λ_u) ======================
+
+Cluster shard: index=1, total=8
+[data] Clusters found in pref JSONL:
+  Cluster 1: 200 preference samples
+  Cluster 5: 20 preference samples
+  Cluster 6: 1660 preference samples
+  Cluster 9: 1740 preference samples
+  Cluster 15: 450 preference samples
+  Cluster 17: 110 preference samples
+  Cluster 21: 840 preference samples
+  Cluster 24: 80 preference samples
+  Cluster 31: 1570 preference samples
+  Cluster 35: 1020 preference samples
+  Cluster 36: 2580 preference samples
+  Cluster 37: 890 preference samples
+  Cluster 41: 1160 preference samples
+  Cluster 42: 2120 preference samples
+  Cluster 47: 1870 preference samples
+  Cluster 50: 320 preference samples
+  Cluster 51: 1530 preference samples
+
+========== Training cluster 1 ==========
+[dataset] Number of new users in this cluster: 20
+[dataset] Number of preference examples in this cluster: 200
+[card] Loading cluster 1 CARD + base + LoRA
+Loading checkpoint shards:   0%|          | 0/5 [00:00<?, ?it/s]Loading checkpoint shards: 100%|██████████| 5/5 [00:00<00:00, 134.88it/s]
+[card] Loading LoRA from /opt/tiger/PLLM2.0/cluster_loras_lamp4/cluster_1
+[card] Loaded CARD for cluster 1, training users: 37
+[cluster 1] old_num_users = 37, num_new_users = 20, total_user_embeddings = 57
+[cluster 1] Epoch 1 - loss = 0.0062
+[cluster 1] Epoch 2 - loss = 0.0014
+[cluster 1] Epoch 3 - loss = 0.0009
+[cluster 1] Saved updated CARD checkpoint to: /opt/tiger/PLLM2.0/card_new_users/updated_card_lamp4/cluster_1/card_parameters.pt
+
+========== Training cluster 9 ==========
+[dataset] Number of new users in this cluster: 174
+[dataset] Number of preference examples in this cluster: 1740
+[card] Loading cluster 9 CARD + base + LoRA
+Loading checkpoint shards:   0%|          | 0/5 [00:00<?, ?it/s]Loading checkpoint shards: 100%|██████████| 5/5 [00:00<00:00, 132.62it/s]
+[card] Loading LoRA from /opt/tiger/PLLM2.0/cluster_loras_lamp4/cluster_9
+[card] Loaded CARD for cluster 9, training users: 296
+[cluster 9] old_num_users = 296, num_new_users = 174, total_user_embeddings = 470
+[cluster 9] Epoch 1 - loss = 0.0133
+[cluster 9] Epoch 2 - loss = 0.0004
+[cluster 9] Epoch 3 - loss = 0.0001
+[cluster 9] Saved updated CARD checkpoint to: /opt/tiger/PLLM2.0/card_new_users/updated_card_lamp4/cluster_9/card_parameters.pt
+
+========== Training cluster 17 ==========
+[dataset] Number of new users in this cluster: 11
+[dataset] Number of preference examples in this cluster: 110
+[card] Loading cluster 17 CARD + base + LoRA
+Loading checkpoint shards:   0%|          | 0/5 [00:00<?, ?it/s]Loading checkpoint shards: 100%|██████████| 5/5 [00:00<00:00, 132.73it/s]
+[card] Loading LoRA from /opt/tiger/PLLM2.0/cluster_loras_lamp4/cluster_17
+[card] Loaded CARD for cluster 17, training users: 293
+[cluster 17] old_num_users = 293, num_new_users = 11, total_user_embeddings = 304
+[cluster 17] Epoch 1 - loss = 0.0886
+[cluster 17] Epoch 2 - loss = 0.0081
+[cluster 17] Epoch 3 - loss = 0.0036
+[cluster 17] Saved updated CARD checkpoint to: /opt/tiger/PLLM2.0/card_new_users/updated_card_lamp4/cluster_17/card_parameters.pt
+
+========== Training cluster 41 ==========
+[dataset] Number of new users in this cluster: 116
+[dataset] Number of preference examples in this cluster: 1160
+[card] Loading cluster 41 CARD + base + LoRA
+Loading checkpoint shards:   0%|          | 0/5 [00:00<?, ?it/s]Loading checkpoint shards: 100%|██████████| 5/5 [00:00<00:00, 128.49it/s]
+[card] Loading LoRA from /opt/tiger/PLLM2.0/cluster_loras_lamp4/cluster_41
+[card] Loaded CARD for cluster 41, training users: 355
+[cluster 41] old_num_users = 355, num_new_users = 116, total_user_embeddings = 471
+[cluster 41] Epoch 1 - loss = 0.1506
+[cluster 41] Epoch 2 - loss = 0.0160
+[cluster 41] Epoch 3 - loss = 0.0024
+[cluster 41] Saved updated CARD checkpoint to: /opt/tiger/PLLM2.0/card_new_users/updated_card_lamp4/cluster_41/card_parameters.pt
+
+[done] All clusters processed.

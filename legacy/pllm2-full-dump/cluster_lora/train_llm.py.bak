@@ -1,0 +1,926 @@
+
+# class LoRATrainer:
+#     def __init__(self, 
+#                  model_name: str = "meta-llama/Meta-Llama-3.1-8B-Instruct",
+#                  lora_r: int = 64,  # 增加LoRA rank，H100可以处理更大的参数
+#                  lora_alpha: int = 128,  # 增加alpha值
+#                  device: str = "cuda"):
+        
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+LoRA训练脚本 - 支持LongLaMP风格prompt
+"""
+
+import json
+import torch
+import numpy as np
+from transformers import AutoTokenizer, AutoModelForCausalLM
+from peft import LoraConfig, get_peft_model, PeftModel
+from datasets import Dataset
+from tqdm import tqdm
+import os
+from typing import List, Dict, Any, Optional
+import argparse
+from transformers import Trainer, TrainingArguments
+import gc
+import os
+
+# 设置环境变量避免tokenizer并行化警告
+os.environ["TOKENIZERS_PARALLELISM"] = "false"
+
+# 内嵌LongLaMP Prompt生成器，避免导入问题
+class LongLaMPPromptGenerator:
+    """LongLaMP风格的Prompt生成器，与train_llm.py保持一致"""
+    
+    def __init__(self, task_type: str = "general", max_length: int = 512, tokenizer=None):
+        self.task_type = task_type
+        self.max_length = max_length
+        self.tokenizer = tokenizer
+    
+    def extract_first_n_words(self, text: str, n: int = 750) -> str:
+        """提取前N个单词"""
+        if not text:
+            return ""
+        words = text.split()
+        first_n_words = words[:n]
+        return ' '.join(first_n_words)
+    
+    def create_generation_topic_prompt(self, inp: str, profile_data: List[Dict[str, Any]], max_length: int = None, tokenizer=None) -> str:
+        """创建主题写作的prompt，与train_llm.py保持一致"""
+        if not profile_data:
+            return inp
+        
+        prompts = []
+        max_len = max_length or self.max_length
+        tok = tokenizer or self.tokenizer
+        
+        for p in profile_data:
+            if 'input' in p and 'output' in p:
+                if tok:
+                    # 使用tokenizer进行长度控制
+                    tokens = tok(p["output"], max_length=max_len, truncation=True)
+                    content = tok.batch_decode([tokens['input_ids']], skip_special_tokens=True)[0]
+                else:
+                    # 如果没有tokenizer，直接截断
+                    content = self.extract_first_n_words(p["output"], max_len // 4)
+                
+                prompt = f'"{p["input"]}" is a summary for "{content}" '
+                prompts.append(prompt)
+        
+        if prompts:
+            profile_text = ", and ".join(prompts)
+            return f'{profile_text}. Following the given patterns, {inp}'
+        else:
+            return inp
+    
+    def create_generation_product_review_prompt(self, inp: str, profile_data: List[Dict[str, Any]], max_length: int = None, tokenizer=None) -> str:
+        """创建产品评论的prompt，与train_llm.py保持一致"""
+        if not profile_data:
+            return inp
+        
+        prompts = []
+        max_len = max_length or self.max_length
+        tok = tokenizer or self.tokenizer
+        
+        for p in profile_data:
+            if 'overall' in p and 'description' in p and 'summary' in p and 'reviewText' in p:
+                if tok:
+                    # 使用tokenizer进行长度控制
+                    tokens = tok(p["reviewText"], max_length=max_len, truncation=True)
+                    review_text = tok.batch_decode([tokens['input_ids']], skip_special_tokens=True)[0]
+                else:
+                    # 如果没有tokenizer，直接截断
+                    review_text = self.extract_first_n_words(p["reviewText"], max_len // 4)
+                
+                prompt = f'"{p["overall"]}" is a rating for the product with description "{p["description"]}". "{p["summary"]}" is summary for "{review_text}" '
+                prompts.append(prompt)
+        
+        if prompts:
+            profile_text = ", and ".join(prompts)
+            return f'{profile_text}. Following the given patterns {inp}'
+        else:
+            return inp
+    
+    def create_abstract_paper_prompt(self, inp: str, profile_data: List[Dict[str, Any]], max_length: int = None, tokenizer=None) -> str:
+        """创建学术摘要的prompt，与train_llm.py保持一致"""
+        if not profile_data:
+            return inp
+        
+        prompts = []
+        max_len = max_length or self.max_length
+        tok = tokenizer or self.tokenizer
+        
+        for p in profile_data:
+            if 'abstract' in p and 'title' in p:
+                # 提取前750个单词
+                extracted_text = self.extract_first_n_words(p["abstract"], 750)
+                
+                if tok:
+                    # 使用tokenizer进行长度控制
+                    tokens = tok(extracted_text, max_length=max_len, truncation=True)
+                    abstract_text = tok.batch_decode([tokens['input_ids']], skip_special_tokens=True)[0]
+                else:
+                    # 如果没有tokenizer，直接截断
+                    abstract_text = self.extract_first_n_words(extracted_text, max_len // 2)
+                
+                prompt = f'"{abstract_text}" is the abstract for the title "{p["title"]}"'
+                prompts.append(prompt)
+        
+        if prompts:
+            profile_text = ", and ".join(prompts)
+            return f'{profile_text}. Use the above abstracts as context to understand the style and language of the user and, {inp}'
+        else:
+            return inp
+    
+    def create_email_generation_prompt(self, inp: str, profile_data: List[Dict[str, Any]], max_length: int = None, tokenizer=None) -> str:
+        """创建邮件生成的prompt，与train_llm.py保持一致"""
+        if not profile_data:
+            return inp
+        
+        prompts = []
+        max_len = max_length or self.max_length
+        tok = tokenizer or self.tokenizer
+        
+        for p in profile_data:
+            if 'title' in p and 'text' in p:
+                if tok:
+                    # 使用tokenizer进行长度控制
+                    tokens = tok(p["text"], max_length=max_len, truncation=True)
+                    text = tok.batch_decode([tokens['input_ids']], skip_special_tokens=True)[0]
+                else:
+                    # 如果没有tokenizer，直接截断
+                    text = self.extract_first_n_words(p["text"], max_len // 2)
+                
+                prompt = f'"{p["title"]}" is the title for "{text}" '
+                prompts.append(prompt)
+        
+        if prompts:
+            profile_text = ", and ".join(prompts)
+            return f'{profile_text}. {inp}'
+        else:
+            return inp
+    
+    def generate_prompt(self, input_text: str, profile_data: List[Dict[str, Any]], 
+                       task_type: Optional[str] = None, max_length: int = None) -> str:
+        """根据任务类型生成相应的prompt，与train_llm.py保持一致"""
+        task = task_type or self.task_type
+        max_len = max_length or self.max_length
+        
+        if task == "generation_abstract":
+            return self.create_abstract_paper_prompt(input_text, profile_data, max_len, self.tokenizer)
+        elif task == "topic_writing":
+            return self.create_generation_topic_prompt(input_text, profile_data, max_len, self.tokenizer)
+        elif task == "product_review_writing":
+            return self.create_generation_product_review_prompt(input_text, profile_data, max_len, self.tokenizer)
+        elif task == "email_generation":
+            return self.create_email_generation_prompt(input_text, profile_data, max_len, self.tokenizer)
+        else:
+            # 默认使用摘要生成格式
+            return self.create_abstract_paper_prompt(input_text, profile_data, max_len, self.tokenizer)
+
+def create_longlamp_prompt_generator(task_type: str = "general", max_length: int = 512, tokenizer=None):
+    """创建LongLaMP风格的prompt生成器"""
+    return LongLaMPPromptGenerator(task_type, max_length, tokenizer)
+
+class LoRATrainer:
+    def __init__(self, 
+                 model_name: str = "meta-llama/Meta-Llama-3.1-8B-Instruct",
+                 lora_r: int = 64,  # 增加LoRA rank，H100可以处理更大的参数
+                 lora_alpha: int = 128,  # 增加alpha值
+                 device: str = "cuda"):
+        
+        self.model_name = model_name
+        self.lora_r = lora_r
+        self.lora_alpha = lora_alpha
+        self.device = device
+        
+        # H100优化设置
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+        torch.backends.cudnn.benchmark = True
+        
+        # H100特定优化
+        torch.backends.cuda.enable_flash_sdp(True)  # 启用Flash Attention
+        torch.backends.cuda.enable_mem_efficient_sdp(True)  # 启用内存高效注意力
+        torch.backends.cuda.enable_math_sdp(True)  # 启用数学注意力
+        
+        # 设置混合精度
+        self.dtype = torch.bfloat16
+        
+        # 检查Flash Attention 2是否可用
+        self.use_flash_attention = self._check_flash_attention()
+    
+    def _check_flash_attention(self):
+        """检查Flash Attention 2是否可用"""
+        try:
+            import flash_attn
+            print("✅ Flash Attention 2 可用")
+            return True
+        except ImportError:
+            print("⚠️ Flash Attention 2 不可用，将使用标准注意力机制")
+            print("💡 如需安装Flash Attention 2，请运行:")
+            print("   pip install flash-attn --no-build-isolation")
+            return False
+    
+    def load_data(self, data_path: str) -> List[Dict[str, Any]]:
+        """加载用户数据"""
+        print(f"Loading data from {data_path}")
+        
+        with open(data_path, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        
+        # 如果是处理后的数据格式，直接返回
+        if isinstance(data, list) and len(data) > 0 and 'user_id' in data[0]:
+            return data
+        
+        # 如果是原始abstract_train.json格式，需要转换
+        processed_data = []
+        for item in data:
+            user_id = item.get('name', 'unknown_user')
+            profile_text = ""
+            if 'profile' in item and isinstance(item['profile'], list):
+                profile_texts = []
+                for profile_item in item['profile']:
+                    if isinstance(profile_item, dict):
+                        if 'abstract' in profile_item:
+                            profile_texts.append(profile_item['abstract'])
+                        if 'title' in profile_item:
+                            profile_texts.append(profile_item['title'])
+                profile_text = ' '.join(profile_texts)
+            
+            queries = []
+            if 'input' in item:
+                queries.append({
+                    'input': item['input'],
+                    'output': item.get('output', '')
+                })
+            
+            processed_data.append({
+                'user_id': user_id,
+                'profile_text': profile_text,
+                'query': queries
+            })
+        
+        return processed_data
+    
+    def load_cluster_info(self, cluster_info_path: str) -> Dict[str, Any]:
+        """加载聚类信息"""
+        print(f"Loading cluster info from {cluster_info_path}")
+        
+        # 如果提供的是目录路径，自动查找最佳聚类信息文件
+        if os.path.isdir(cluster_info_path):
+            print(f"在目录中查找聚类信息文件: {cluster_info_path}")
+            cluster_files = [f for f in os.listdir(cluster_info_path) if f.startswith('cluster_info_k') and f.endswith('.json')]
+            
+            if not cluster_files:
+                raise FileNotFoundError(f"在目录 {cluster_info_path} 中未找到聚类信息文件")
+            
+            # 按文件名排序，选择最新的或指定的文件
+            cluster_files.sort()
+            selected_file = cluster_files[-1]  # 选择最后一个文件
+            cluster_info_path = os.path.join(cluster_info_path, selected_file)
+            print(f"自动选择聚类信息文件: {selected_file}")
+        
+        with open(cluster_info_path, 'r', encoding='utf-8') as f:
+            cluster_info = json.load(f)
+        
+        # 确保聚类信息中的数值类型正确
+        if 'n_clusters' in cluster_info:
+            cluster_info['n_clusters'] = int(cluster_info['n_clusters'])
+        
+        print(f"加载聚类信息: {cluster_info['n_clusters']} 个聚类")
+        return cluster_info
+    
+    def prepare_training_data(self, data: List[Dict[str, Any]], cluster_users: List[str], 
+                            use_profile: bool = True, prompt_template: str = None, task_type: str = "generation_abstract") -> List[Dict[str, str]]:
+        """为聚类准备训练数据，使用LongLaMP风格的prompt生成器"""
+        training_data = []
+        
+        # 导入LongLaMP prompt生成器
+        try:
+            from longlamp_prompt_generator import create_longlamp_prompt_generator
+        except ImportError:
+            # 如果直接导入失败，尝试相对导入
+            import sys
+            import os
+            current_dir = os.path.dirname(os.path.abspath(__file__))
+            if current_dir not in sys.path:
+                sys.path.insert(0, current_dir)
+            from longlamp_prompt_generator import create_longlamp_prompt_generator
+        
+        # 创建prompt生成器
+        if use_profile:
+            prompt_generator = create_longlamp_prompt_generator(
+                task_type=task_type,
+                max_length=1024,  # 默认最大长度
+                tokenizer=None  # LoRA训练时通常不需要tokenizer
+            )
+        else:
+            prompt_generator = None
+        
+        for user_data in data:
+            user_id = user_data.get('user_id', 'unknown')
+            if user_id in cluster_users:
+                # 获取用户profile信息
+                profile_text = user_data.get('profile_text', '').strip()
+                
+                # 准备profile数据格式
+                profile_data = []
+                if profile_text:
+                    # 解析profile中的title和abstract
+                    profile_title = "User Profile"
+                    profile_abstract = profile_text
+                    
+                    # 如果profile包含明确的title和abstract标记，则解析
+                    if 'title:' in profile_text.lower() and 'abstract:' in profile_text.lower():
+                        parts = profile_text.split(',')
+                        for part in parts:
+                            if 'title:' in part.lower():
+                                profile_title = part.split(':', 1)[1].strip()
+                            elif 'abstract:' in part.lower():
+                                profile_abstract = part.split(':', 1)[1].strip()
+                    
+                    # 构建profile数据结构
+                    profile_data.append({
+                        'title': profile_title,
+                        'abstract': profile_abstract
+                    })
+                
+                # 提取训练样本
+                if 'query' in user_data:
+                    for item in user_data['query']:
+                        if isinstance(item, dict) and 'input' in item and 'output' in item:
+                            # 创建训练样本
+                            input_text = str(item['input']).strip()
+                            output_text = str(item['output']).strip()
+                            
+                            if not input_text or not output_text:
+                                continue  # 跳过空文本
+                            
+                            # 构建包含profile的prompt
+                            if use_profile and prompt_generator and profile_data:
+                                prompt = prompt_generator.generate_prompt(
+                                    input_text=input_text,
+                                    profile_data=profile_data,
+                                    task_type=task_type
+                                )
+                            else:
+                                prompt = input_text
+                            
+                            # 构建完整的训练文本
+                            full_text = f"{prompt}\n{output_text}"
+                            
+                            training_data.append({
+                                "text": full_text,
+                                "prompt": prompt,
+                                "response": output_text,
+                                "profile": profile_text
+                            })
+        
+        print(f"准备了 {len(training_data)} 个训练样本")
+        print(f"使用profile: {use_profile}")
+        print(f"任务类型: {task_type}")
+        print(f"Prompt生成器: {'LongLaMP风格' if use_profile else '无'}")
+        
+        # 显示一些样本示例
+        if training_data:
+            print("训练样本示例:")
+            for i, sample in enumerate(training_data[:3]):
+                text = sample["text"]
+                print(f"  样本 {i+1}: {text[:150]}{'...' if len(text) > 150 else ''}")
+        
+        return training_data
+    
+    def train_lora_for_cluster(self, cluster_id: int, training_data: List[Dict[str, str]], 
+                              output_dir: str = "./cluster_loras", use_profile: bool = True):
+        """为特定聚类训练LoRA"""
+        print(f"Training LoRA for cluster {cluster_id} with {len(training_data)} samples")
+        
+        # 创建输出目录
+        cluster_dir = os.path.join(output_dir, f"cluster_{cluster_id}")
+        os.makedirs(cluster_dir, exist_ok=True)
+        
+        # H100优化的LoRA配置
+        lora_config = LoraConfig(
+            r=self.lora_r,
+            lora_alpha=self.lora_alpha,
+            target_modules=["q_proj", "k_proj", "v_proj", "o_proj"],  # 增加更多目标模块
+            lora_dropout=0.05,  # 减少dropout，H100可以更好地学习
+            bias="none",
+            task_type="CAUSAL_LM"
+        )
+        
+        # 加载基础模型 - H100优化
+        print(f"Loading base model: {self.model_name}")
+        
+        # 根据Flash Attention可用性设置参数
+        model_kwargs = {
+            "torch_dtype": self.dtype,
+        }
+        
+        if self.use_flash_attention:
+            model_kwargs["attn_implementation"] = "flash_attention_2"
+            print("使用 Flash Attention 2")
+        else:
+            print("使用标准注意力机制")
+        
+        try:
+            model = AutoModelForCausalLM.from_pretrained(
+                self.model_name,
+                **model_kwargs
+            )
+            # 手动将模型移动到GPU
+            model = model.to(self.device)
+        except Exception as e:
+            print(f"加载模型时出错: {e}")
+            print("尝试不使用Flash Attention...")
+            model_kwargs.pop("attn_implementation", None)
+            model = AutoModelForCausalLM.from_pretrained(
+                self.model_name,
+                **model_kwargs
+            )
+            # 手动将模型移动到GPU
+            model = model.to(self.device)
+        
+        # 添加LoRA适配器
+        model = get_peft_model(model, lora_config)
+        
+        # 准备训练数据
+        texts = [item["text"] for item in training_data]
+        
+        # 过滤空文本
+        valid_texts = [text for text in texts if text and text.strip()]
+        
+        if not valid_texts:
+            print(f"警告: 聚类 {cluster_id} 没有有效的训练文本")
+            return
+        
+        print(f"有效训练样本数: {len(valid_texts)}")
+        
+        # 创建数据集
+        dataset = Dataset.from_dict({"text": valid_texts})
+        
+        # 加载tokenizer
+        tokenizer = AutoTokenizer.from_pretrained(self.model_name)
+        if tokenizer.pad_token is None:
+            tokenizer.pad_token = tokenizer.eos_token
+        
+        # 确保tokenizer设置正确
+        tokenizer.padding_side = "right"
+        tokenizer.truncation_side = "right"
+        
+        # 数据预处理函数
+        def tokenize_function(examples):
+            # 确保文本是字符串格式
+            texts = []
+            for text in examples["text"]:
+                if isinstance(text, str):
+                    texts.append(text)
+                else:
+                    texts.append(str(text))
+            
+            # 过滤空文本
+            valid_texts = []
+            for text in texts:
+                if text and text.strip():  # 确保文本不为空
+                    valid_texts.append(text)
+                else:
+                    # 如果文本为空，使用一个默认的占位符
+                    valid_texts.append("Hello world")
+            
+            # 使用tokenizer处理文本
+            tokenized = tokenizer(
+                valid_texts,
+                truncation=True,
+                padding=False,
+                max_length=2048,  # 增加最大长度，H100内存充足
+                return_tensors=None
+            )
+            
+            # 确保所有张量都是有效的
+            input_ids = tokenized['input_ids']
+            attention_mask = tokenized['attention_mask']
+            
+            # 验证张量维度
+            for i, (ids, mask) in enumerate(zip(input_ids, attention_mask)):
+                if len(ids) == 0:
+                    # 如果input_ids为空，使用一个默认的token
+                    input_ids[i] = [tokenizer.eos_token_id]
+                    attention_mask[i] = [1]
+            
+            # 只返回tokenized结果，不包含原始text
+            result = {
+                'input_ids': input_ids,
+                'attention_mask': attention_mask
+            }
+            
+            # 打印调试信息
+            if len(valid_texts) > 0:
+                input_ids_length = 0
+                if isinstance(result['input_ids'], list) and len(result['input_ids']) > 0:
+                    if isinstance(result['input_ids'][0], list):
+                        input_ids_length = len(result['input_ids'][0])
+                    elif isinstance(result['input_ids'][0], int):
+                        input_ids_length = len(result['input_ids'])
+                    else:
+                        input_ids_length = len(result['input_ids'])
+                print(f"标记化示例 - 文本长度: {len(valid_texts[0])}, input_ids长度: {input_ids_length}")
+            
+            return result
+        
+        # 标记化数据集
+        try:
+            print("开始标记化数据集...")
+            tokenized_dataset = dataset.map(tokenize_function, batched=True, batch_size=32, remove_columns=dataset.column_names)  # 增加批次大小
+            print(f"数据集标记化完成，样本数: {len(tokenized_dataset)}")
+            
+            # 检查标记化结果
+            if len(tokenized_dataset) > 0:
+                sample = tokenized_dataset[0]
+                print(f"标记化样本示例: {list(sample.keys())}")
+                if 'input_ids' in sample:
+                    print(f"input_ids长度: {len(sample['input_ids'])}")
+                    print(f"input_ids类型: {type(sample['input_ids'])}")
+                    print(f"attention_mask长度: {len(sample['attention_mask'])}")
+                    
+                    # 检查前几个样本的格式
+                    for i in range(min(3, len(tokenized_dataset))):
+                        sample_i = tokenized_dataset[i]
+                        print(f"样本 {i}: input_ids类型={type(sample_i['input_ids'])}, 长度={len(sample_i['input_ids'])}")
+                        
+                    # 验证所有样本都是有效的
+                    valid_samples = 0
+                    for i in range(len(tokenized_dataset)):
+                        sample_i = tokenized_dataset[i]
+                        if ('input_ids' in sample_i and 'attention_mask' in sample_i and 
+                            isinstance(sample_i['input_ids'], list) and len(sample_i['input_ids']) > 0):
+                            # 检查input_ids是否为列表且不为空
+                            if isinstance(sample_i['input_ids'][0], list):
+                                # 如果input_ids是嵌套列表，检查内部列表长度
+                                if len(sample_i['input_ids'][0]) > 0:
+                                    valid_samples += 1
+                                else:
+                                    print(f"警告: 样本 {i} 的input_ids内部列表为空")
+                            elif isinstance(sample_i['input_ids'][0], int):
+                                # 如果input_ids是平铺的整数列表，直接检查长度
+                                valid_samples += 1
+                            else:
+                                # 如果input_ids是平铺列表，直接检查长度
+                                valid_samples += 1
+                        else:
+                            print(f"警告: 样本 {i} 无效 - input_ids类型: {type(sample_i.get('input_ids'))}")
+                    
+                    print(f"有效样本数: {valid_samples}/{len(tokenized_dataset)}")
+                    
+        except Exception as e:
+            print(f"数据集标记化失败: {e}")
+            print("尝试使用更小的批次大小...")
+            tokenized_dataset = dataset.map(tokenize_function, batched=True, batch_size=16, remove_columns=dataset.column_names)
+        
+        # H100优化的训练参数 - 针对4张H100卡
+        # training_args = TrainingArguments(
+        #     output_dir=cluster_dir,
+        #     num_train_epochs=10,  # 增加训练轮数，充分利用H100性能
+        #     per_device_train_batch_size=2,  # H100可以支持更大的批次
+        #     gradient_accumulation_steps=4,  # 有效批次大小 = 16 * 2 * 4 = 128
+        #     learning_rate=3e-4,  # 稍微提高学习率
+        #     warmup_steps=200,  # 增加warmup步数
+        #     logging_steps=5,  # 更频繁的日志
+        #     save_steps=100,  # 更频繁保存
+        #     save_total_limit=5,  # 保存更多checkpoint
+        #     remove_unused_columns=False,
+        #     dataloader_pin_memory=True,  # H100支持pin_memory
+        #     dataloader_num_workers=2,  # 启用多进程加载，H100可以处理
+        #     # H100优化设置
+        #     bf16=True,
+        #     tf32=True,
+        #     gradient_checkpointing=False,  # H100内存充足，不需要梯度检查点
+        #     optim="adamw_torch_fused",  # H100优化的优化器
+        #     lr_scheduler_type="cosine_with_restarts",  # 使用重启的余弦调度
+        #     weight_decay=0.02,  # 增加正则化
+        #     max_grad_norm=0.5,  # 更严格的梯度裁剪
+        #     # 内存优化
+        #     ddp_find_unused_parameters=False,
+        #     dataloader_drop_last=True,
+        #     group_by_length=True,  # 按长度分组，提高训练效率
+        #     # H100特定优化
+        #     dataloader_prefetch_factor=2,  # 预取因子
+        #     dataloader_persistent_workers=True,  # 持久化工作进程
+        # )
+
+        training_args = TrainingArguments(
+            output_dir=cluster_dir,
+            num_train_epochs=20,  # 增加训练轮数
+            per_device_train_batch_size=2,  # H100可以支持更大的批次
+            per_device_eval_batch_size=8,
+            gradient_accumulation_steps=4,  # 有效批次大小 = 8 * 4 = 32
+            learning_rate=2e-4,  # 稍微降低学习率
+            warmup_steps=100,
+            logging_steps=10,
+            save_steps=200,
+            save_total_limit=3,
+            remove_unused_columns=False,
+            dataloader_pin_memory=True,  # H100支持pin_memory
+            dataloader_num_workers=4,  # 禁用多进程加载，避免tokenizer问题
+            # H100优化设置
+            bf16=True,
+            tf32=True,
+            gradient_checkpointing=False,  # H100内存充足，不需要梯度检查点
+            optim="adamw_torch_fused",
+            lr_scheduler_type="cosine",
+            weight_decay=0.01,
+            max_grad_norm=1.0,
+            # 内存优化
+            ddp_find_unused_parameters=False,
+            dataloader_drop_last=True,
+            # H100特定优化 - 移除prefetch_factor因为num_workers=0
+            group_by_length=True,  # 按长度分组，提高训练效率
+        )
+        
+        # 创建自定义数据整理器
+        from transformers import DataCollatorForLanguageModeling
+        import torch
+        
+        class CustomDataCollator(DataCollatorForLanguageModeling):
+            def __call__(self, features):
+                # 检查features是否为空
+                if not features:
+                    raise ValueError("Empty features list passed to data collator")
+                
+                # 过滤无效的features
+                valid_features = []
+                for feature in features:
+                    if 'input_ids' in feature and 'attention_mask' in feature:
+                        # 确保input_ids不为空且至少有一个维度
+                        if (isinstance(feature['input_ids'], list) and len(feature['input_ids']) > 0):
+                            # 检查input_ids是否为列表且不为空
+                            if isinstance(feature['input_ids'][0], list):
+                                # 如果input_ids是嵌套列表，检查内部列表长度
+                                if len(feature['input_ids'][0]) > 0:
+                                    valid_features.append(feature)
+                                else:
+                                    print(f"跳过空的input_ids内部列表: {feature}")
+                            elif isinstance(feature['input_ids'][0], int):
+                                # 如果input_ids是平铺的整数列表，直接添加
+                                valid_features.append(feature)
+                            else:
+                                # 如果input_ids是平铺列表，直接添加
+                                valid_features.append(feature)
+                        else:
+                            print(f"跳过空的input_ids: {feature}")
+                    else:
+                        print(f"跳过缺少必要字段的feature: {feature.keys()}")
+                
+                if not valid_features:
+                    raise ValueError("No valid features found after filtering")
+                
+                # 使用父类的方法处理有效features
+                return super().__call__(valid_features)
+        
+        data_collator = CustomDataCollator(
+            tokenizer=tokenizer,
+            mlm=False,  # 不使用掩码语言模型
+        )
+        
+        # 验证数据集
+        print(f"验证数据集...")
+        valid_samples = 0
+        for i in range(len(tokenized_dataset)):
+            sample = tokenized_dataset[i]
+            if ('input_ids' in sample and 'attention_mask' in sample and 
+                isinstance(sample['input_ids'], list) and len(sample['input_ids']) > 0):
+                # 检查input_ids是否为列表且不为空
+                if isinstance(sample['input_ids'][0], list):
+                    # 如果input_ids是嵌套列表，检查内部列表长度
+                    if len(sample['input_ids'][0]) > 0:
+                        valid_samples += 1
+                    else:
+                        print(f"警告: 样本 {i} 的input_ids内部列表为空")
+                elif isinstance(sample['input_ids'][0], int):
+                    # 如果input_ids是平铺的整数列表，直接检查长度
+                    valid_samples += 1
+                else:
+                    # 如果input_ids是平铺列表，直接检查长度
+                    valid_samples += 1
+        
+        print(f"数据集验证完成: {valid_samples}/{len(tokenized_dataset)} 个有效样本")
+        
+        if valid_samples == 0:
+            print(f"❌ 错误: 没有有效的训练样本")
+            return
+        
+        # 创建Trainer
+        trainer = Trainer(
+            model=model,
+            args=training_args,
+            train_dataset=tokenized_dataset,
+            tokenizer=tokenizer,
+            data_collator=data_collator,
+        )
+        
+        # 训练模型
+        print(f"Starting training for cluster {cluster_id}...")
+        print(f"🚀 H100优化配置:")
+        print(f"  - 批次大小: {training_args.per_device_train_batch_size} * {training_args.gradient_accumulation_steps} * 4 = {training_args.per_device_train_batch_size * training_args.gradient_accumulation_steps * 4}")
+        print(f"  - 学习率: {training_args.learning_rate}")
+        print(f"  - LoRA rank: {self.lora_r}")
+        print(f"  - 训练轮数: {training_args.num_train_epochs}")
+        
+        try:
+            trainer.train()
+        except Exception as e:
+            print(f"❌ 训练错误: {e}")
+            import traceback
+            traceback.print_exc()
+            return
+        
+        # 保存模型
+        trainer.save_model()
+        tokenizer.save_pretrained(cluster_dir)
+        
+        # 清理内存
+        del model, trainer
+        torch.cuda.empty_cache()
+        gc.collect()
+        
+        print(f"LoRA for cluster {cluster_id} saved to {cluster_dir}")
+    
+    def train_all_clusters(self, data_path: str, cluster_info_path: str, output_dir: str = "./cluster_loras",
+                          use_profile: bool = True, prompt_template: str = None, task_type: str = "generation_abstract"):
+        """为所有聚类训练LoRA"""
+        print("开始为所有聚类训练LoRA...")
+        
+        # 1. 加载数据
+        data = self.load_data(data_path)
+        
+        # 2. 加载聚类信息
+        cluster_info = self.load_cluster_info(cluster_info_path)
+        
+        # 3. 为每个聚类训练LoRA
+        clusters = cluster_info['clusters']
+        n_clusters = cluster_info['n_clusters']
+        clustering_method = cluster_info.get('clustering_method', 'kmeans')
+        
+        print(f"将为 {n_clusters} 个聚类训练LoRA (聚类方法: {clustering_method})...")
+        
+        # 创建输出目录
+        os.makedirs(output_dir, exist_ok=True)
+        
+        # 修复JSON序列化问题
+        def convert_numpy_types(obj):
+            if isinstance(obj, (np.integer, np.int32, np.int64)):
+                return int(obj)
+            elif isinstance(obj, (np.floating, np.float32, np.float64)):
+                return float(obj)
+            elif isinstance(obj, np.ndarray):
+                return obj.tolist()
+            elif isinstance(obj, dict):
+                return {str(k): convert_numpy_types(v) for k, v in obj.items()}
+            elif isinstance(obj, list):
+                return [convert_numpy_types(item) for item in obj]
+            elif isinstance(obj, (np.bool_, bool)):
+                return bool(obj)
+            else:
+                return obj
+        
+        # 转换numpy类型
+        cluster_info = convert_numpy_types(cluster_info)
+        
+        # 保存聚类信息到输出目录
+        cluster_info_output_path = os.path.join(output_dir, "cluster_info.json")
+        with open(cluster_info_output_path, 'w', encoding='utf-8') as f:
+            json.dump(cluster_info, f, indent=2, ensure_ascii=False)
+        print(f"聚类信息已保存到: {cluster_info_output_path}")
+        
+        for cluster_id, cluster_users in clusters.items():
+            print(f"\nProcessing cluster {cluster_id}...")
+            
+            # 准备该聚类的训练数据
+            training_data = self.prepare_training_data(data, cluster_users, use_profile, prompt_template, task_type)
+            
+            if len(training_data) > 0:
+                print(f"Cluster {cluster_id}: {len(training_data)} training samples")
+                # 训练LoRA
+                self.train_lora_for_cluster(int(cluster_id), training_data, output_dir, use_profile)
+            else:
+                print(f"No training data for cluster {cluster_id}")
+        
+        print(f"\n所有聚类的LoRA训练完成！结果保存在: {output_dir}")
+        
+        # 打印训练统计
+        print(f"\n📊 训练统计:")
+        for cluster_id, cluster_users in clusters.items():
+            training_data = self.prepare_training_data(data, cluster_users, use_profile, prompt_template, task_type)
+            print(f"  Cluster {cluster_id}: {len(cluster_users)} users, {len(training_data)} training samples")
+    
+    def train_specific_cluster(self, data_path: str, cluster_info_path: str, 
+                              cluster_id: int, output_dir: str = "./cluster_loras",
+                              use_profile: bool = True, prompt_template: str = None, task_type: str = "generation_abstract"):
+        """为特定聚类训练LoRA"""
+        print(f"开始为聚类 {cluster_id} 训练LoRA...")
+        
+        # 1. 加载数据
+        data = self.load_data(data_path)
+        
+        # 2. 加载聚类信息
+        cluster_info = self.load_cluster_info(cluster_info_path)
+        
+        # 3. 获取特定聚类的用户
+        clusters = cluster_info['clusters']
+        cluster_users = clusters.get(str(cluster_id), [])
+        
+        if not cluster_users:
+            print(f"聚类 {cluster_id} 不存在或为空")
+            return
+        
+        print(f"聚类 {cluster_id} 包含 {len(cluster_users)} 个用户")
+        
+        # 4. 准备训练数据
+        training_data = self.prepare_training_data(data, cluster_users, use_profile, prompt_template, task_type)
+        
+        if len(training_data) > 0:
+            # 5. 训练LoRA
+            self.train_lora_for_cluster(cluster_id, training_data, output_dir, use_profile)
+        else:
+            print(f"No training data for cluster {cluster_id}")
+
+def main():
+    parser = argparse.ArgumentParser(description='第三步：LoRA训练')
+    parser.add_argument('--data_path', type=str, required=True,
+                       help='用户数据文件路径')
+    parser.add_argument('--cluster_info_path', type=str, required=True,
+                       help='聚类信息文件路径或目录')
+    parser.add_argument('--output_dir', type=str, default='./cluster_loras',
+                       help='输出目录')
+    parser.add_argument('--model_name', type=str, default='meta-llama/Meta-Llama-3.1-8B-Instruct',
+                       help='基础模型名称')
+    parser.add_argument('--lora_r', type=int, default=32,
+                       help='LoRA rank参数')
+    parser.add_argument('--lora_alpha', type=int, default=64,
+                       help='LoRA alpha参数')
+    parser.add_argument('--cluster_id', type=int, default=None,
+                       help='指定训练特定聚类（可选）')
+    parser.add_argument('--k', type=int, default=None,
+                       help='指定K值，自动查找对应的聚类信息文件')
+    parser.add_argument('--use_profile', action='store_true', default=True,
+                       help='是否在训练时使用用户profile信息')
+    parser.add_argument('--no_profile', action='store_true',
+                       help='不使用profile信息（与--use_profile互斥）')
+    parser.add_argument('--prompt_template', type=str, default=None,
+                       help='自定义prompt模板，默认使用LongLaMP格式+profile信息')
+    parser.add_argument('--task_type', type=str, default='generation_abstract',
+                       help='任务类型 (generation_abstract/topic_writing/product_review_writing/email_generation)')
+    
+    args = parser.parse_args()
+    
+    # 处理profile参数
+    use_profile = args.use_profile and not args.no_profile
+    if args.no_profile:
+        use_profile = False
+    
+    print(f"训练配置:")
+    print(f"  使用profile: {use_profile}")
+    print(f"  自定义prompt模板: {args.prompt_template}")
+    
+    # 如果指定了K值，自动查找对应的聚类信息文件
+    if args.k is not None:
+        if os.path.isdir(args.cluster_info_path):
+            cluster_files = [f for f in os.listdir(args.cluster_info_path) 
+                           if f.startswith(f'cluster_info_k{args.k}_') and f.endswith('.json')]
+            if cluster_files:
+                args.cluster_info_path = os.path.join(args.cluster_info_path, cluster_files[0])
+                print(f"自动选择K={args.k}的聚类信息文件: {cluster_files[0]}")
+            else:
+                print(f"警告: 未找到K={args.k}的聚类信息文件")
+    
+    trainer = LoRATrainer(
+        model_name=args.model_name,
+        lora_r=args.lora_r,
+        lora_alpha=args.lora_alpha
+    )
+    
+    if args.cluster_id is not None:
+        # 训练特定聚类
+        trainer.train_specific_cluster(
+            args.data_path, 
+            args.cluster_info_path, 
+            args.cluster_id, 
+            args.output_dir,
+            use_profile,
+            args.prompt_template,
+            args.task_type
+        )
+    else:
+        # 训练所有聚类
+        trainer.train_all_clusters(
+            args.data_path, 
+            args.cluster_info_path, 
+            args.output_dir,
+            use_profile,
+            args.prompt_template,
+            args.task_type
+        )
+
+if __name__ == "__main__":
+    main() 

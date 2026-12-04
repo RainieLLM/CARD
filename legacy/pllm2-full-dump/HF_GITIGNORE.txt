@@ -1,0 +1,8 @@
+
+
+# training checkpoints
+**/checkpoint-*/
+
+# HF rejects binary files in this repo; ignore t-SNE plot outputs
+clustering_lamp4/tsne_plots/
+clustering_lamp7/tsne_plots/

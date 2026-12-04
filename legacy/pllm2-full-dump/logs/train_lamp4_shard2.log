@@ -1,0 +1,51 @@
+`torch_dtype` is deprecated! Use `dtype` instead!
+
+====================== Step 2: Train new-user lambdas (λ_u) ======================
+
+Cluster shard: index=2, total=8
+[data] Clusters found in pref JSONL:
+  Cluster 1: 200 preference samples
+  Cluster 5: 20 preference samples
+  Cluster 6: 1660 preference samples
+  Cluster 9: 1740 preference samples
+  Cluster 15: 450 preference samples
+  Cluster 17: 110 preference samples
+  Cluster 21: 840 preference samples
+  Cluster 24: 80 preference samples
+  Cluster 31: 1570 preference samples
+  Cluster 35: 1020 preference samples
+  Cluster 36: 2580 preference samples
+  Cluster 37: 890 preference samples
+  Cluster 41: 1160 preference samples
+  Cluster 42: 2120 preference samples
+  Cluster 47: 1870 preference samples
+  Cluster 50: 320 preference samples
+  Cluster 51: 1530 preference samples
+
+========== Training cluster 42 ==========
+[dataset] Number of new users in this cluster: 212
+[dataset] Number of preference examples in this cluster: 2120
+[card] Loading cluster 42 CARD + base + LoRA
+Loading checkpoint shards:   0%|          | 0/5 [00:00<?, ?it/s]Loading checkpoint shards: 100%|██████████| 5/5 [00:00<00:00, 128.73it/s]
+[card] Loading LoRA from /opt/tiger/PLLM2.0/cluster_loras_lamp4/cluster_42
+[card] Loaded CARD for cluster 42, training users: 201
+[cluster 42] old_num_users = 201, num_new_users = 212, total_user_embeddings = 413
+[cluster 42] Epoch 1 - loss = 0.0736
+[cluster 42] Epoch 2 - loss = 0.0032
+[cluster 42] Epoch 3 - loss = 0.0018
+[cluster 42] Saved updated CARD checkpoint to: /opt/tiger/PLLM2.0/card_new_users/updated_card_lamp4/cluster_42/card_parameters.pt
+
+========== Training cluster 50 ==========
+[dataset] Number of new users in this cluster: 32
+[dataset] Number of preference examples in this cluster: 320
+[card] Loading cluster 50 CARD + base + LoRA
+Loading checkpoint shards:   0%|          | 0/5 [00:00<?, ?it/s]Loading checkpoint shards: 100%|██████████| 5/5 [00:00<00:00, 135.90it/s]
+[card] Loading LoRA from /opt/tiger/PLLM2.0/cluster_loras_lamp4/cluster_50
+[card] Loaded CARD for cluster 50, training users: 233
+[cluster 50] old_num_users = 233, num_new_users = 32, total_user_embeddings = 265
+[cluster 50] Epoch 1 - loss = 0.0142
+[cluster 50] Epoch 2 - loss = 0.0008
+[cluster 50] Epoch 3 - loss = 0.0005
+[cluster 50] Saved updated CARD checkpoint to: /opt/tiger/PLLM2.0/card_new_users/updated_card_lamp4/cluster_50/card_parameters.pt
+
+[done] All clusters processed.
