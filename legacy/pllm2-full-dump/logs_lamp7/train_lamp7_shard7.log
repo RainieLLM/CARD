@@ -1,0 +1,12 @@
+
+====================== Step 2: Train new-user lambdas (λ_u) ======================
+
+Cluster shard: index=7, total=8
+[data] Clusters found in pref JSONL:
+  Cluster 0: 387 preference samples
+  Cluster 1: 631 preference samples
+  Cluster 2: 186 preference samples
+  Cluster 3: 293 preference samples
+  Cluster 4: 3 preference samples
+
+[done] All clusters processed.

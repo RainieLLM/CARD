@@ -1,0 +1,38 @@
+`torch_dtype` is deprecated! Use `dtype` instead!
+
+====================== Step 2: Train new-user lambdas (λ_u) ======================
+
+Cluster shard: index=6, total=8
+[data] Clusters found in pref JSONL:
+  Cluster 1: 200 preference samples
+  Cluster 5: 20 preference samples
+  Cluster 6: 1660 preference samples
+  Cluster 9: 1740 preference samples
+  Cluster 15: 450 preference samples
+  Cluster 17: 110 preference samples
+  Cluster 21: 840 preference samples
+  Cluster 24: 80 preference samples
+  Cluster 31: 1570 preference samples
+  Cluster 35: 1020 preference samples
+  Cluster 36: 2580 preference samples
+  Cluster 37: 890 preference samples
+  Cluster 41: 1160 preference samples
+  Cluster 42: 2120 preference samples
+  Cluster 47: 1870 preference samples
+  Cluster 50: 320 preference samples
+  Cluster 51: 1530 preference samples
+
+========== Training cluster 6 ==========
+[dataset] Number of new users in this cluster: 166
+[dataset] Number of preference examples in this cluster: 1660
+[card] Loading cluster 6 CARD + base + LoRA
+Loading checkpoint shards:   0%|          | 0/5 [00:00<?, ?it/s]Loading checkpoint shards: 100%|██████████| 5/5 [00:00<00:00, 120.08it/s]
+[card] Loading LoRA from /opt/tiger/PLLM2.0/cluster_loras_lamp4/cluster_6
+[card] Loaded CARD for cluster 6, training users: 768
+[cluster 6] old_num_users = 768, num_new_users = 166, total_user_embeddings = 934
+[cluster 6] Epoch 1 - loss = 0.1054
+[cluster 6] Epoch 2 - loss = 0.0009
+[cluster 6] Epoch 3 - loss = 0.0003
+[cluster 6] Saved updated CARD checkpoint to: /opt/tiger/PLLM2.0/card_new_users/updated_card_lamp4/cluster_6/card_parameters.pt
+
+[done] All clusters processed.

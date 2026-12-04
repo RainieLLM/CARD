@@ -1,0 +1,19 @@
+# === 核心 NLP / LLM 相关 ===
+transformers<5.0.0
+sentence-transformers
+accelerate
+peft
+datasets
+huggingface-hub
+safetensors
+
+# === 训练 & 聚类 / 分析用 ===
+scikit-learn
+pandas
+numpy>=1.23
+matplotlib
+seaborn
+
+# === 通用工具 ===
+tqdm
+pyyaml

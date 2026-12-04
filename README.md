@@ -4,7 +4,7 @@
 
 [![Paper](https://img.shields.io/badge/Paper-arXiv-b31b1b.svg)](https://arxiv.org/abs/2601.06352)
 [![Venue](https://img.shields.io/badge/EMNLP%202026-Findings-4c72b0.svg)](https://arxiv.org/abs/2601.06352)
-[![Code](https://img.shields.io/badge/Code-Coming%20Soon-lightgrey.svg)](#release-status)
+[![Code](https://img.shields.io/badge/Code-Legacy%20snapshot-blue.svg)](legacy/pllm2-full-dump/README.md)
 
 **Yutong Song, Jiang Wu, Weijia Zhang, Chengze Shen, Shaofan Yuan, Weitao Lu, Jian Wang, Yu Wang, Nikil Dutt, and Amir M. Rahmani**
 
@@ -31,7 +31,9 @@ Experiments on the LaMP and LongLaMP benchmarks show competitive or superior gen
 
 ## Release Status
 
-The camera-ready repository is being prepared. Training code, evaluation scripts, configurations, and reproduction instructions will be released here.
+The [legacy implementation snapshot](legacy/pllm2-full-dump/README.md) now contains the training and inference scripts, source backups, documentation, and training logs from `hulehule/pllm2-full-dump`, with a checksum manifest. The snapshot preserves the original layout and behavior; its guide describes artifact paths, dependency limitations, and missing mappings.
+
+Model weights, LoRA adapters, checkpoints, training state, and experiment data remain on [Hugging Face](https://huggingface.co/hulehule/pllm2-full-dump), where access is required. The camera-ready implementation and complete reproduction package are still being prepared.
 
 ## Citation
 
